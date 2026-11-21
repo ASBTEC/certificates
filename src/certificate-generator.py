@@ -5,12 +5,16 @@ import argparse
 import os
 import shutil
 import sys
+import errno
 import json
+import random
+import ssl
 import subprocess
 import time
 from datetime import datetime
 
 from googleapiclient.http import MediaFileUpload
+import httplib2
 
 from mailer import Mailer, build_certificate_email
 from translations import format_days, format_organisers, get_translation, normalize_language
@@ -69,6 +73,34 @@ def confirm_production(certificate_count, first_row, last_row, commit_sha):
         sys.exit("Aborted. Use --force to skip this confirmation.")
 
 
+# Network errors worth retrying: timeouts, dropped / refused connections, TLS errors and DNS failures.
+TRANSIENT_OS_ERRNOS = {errno.ETIMEDOUT, errno.ECONNRESET, errno.ECONNABORTED, errno.ECONNREFUSED, errno.EPIPE,
+                       errno.ENETUNREACH, errno.EHOSTUNREACH}
+
+
+def is_transient_network_error(error):
+    if isinstance(error, (TimeoutError, ConnectionError, ssl.SSLError, httplib2.ServerNotFoundError)):
+        return True
+    return isinstance(error, OSError) and error.errno in TRANSIENT_OS_ERRNOS
+
+
+# Runs operation() and retries it from the start on transient network errors (e.g. "TimeoutError: The read operation
+# timed out"), waiting GOOGLE_NETWORK_RETRY_BASE_SECONDS * 2^n (+ jitter) before retry n. The client library's
+# num_retries does not cover these during resumable uploads, so the whole operation is repeated. Operations must be
+# safe to repeat: uploads overwrite a file with the same name, writes set the same value.
+def with_network_retries(description, operation):
+    for attempt in range(GOOGLE_NETWORK_RETRIES + 1):
+        try:
+            return operation()
+        except Exception as error:
+            if not is_transient_network_error(error) or attempt == GOOGLE_NETWORK_RETRIES:
+                raise
+            wait = GOOGLE_NETWORK_RETRY_BASE_SECONDS * 2 ** attempt + random.uniform(0, 1)
+            print(f"Network error while {description} ({type(error).__name__}: {error}). "
+                  f"Retry {attempt + 1} of {GOOGLE_NETWORK_RETRIES} in {wait:.0f} s")
+            time.sleep(wait)
+
+
 def build_google_service(service_account_info, scopes, service_name, version):
     # Authentication with service account (Google cloud)
     credentials = service_account.Credentials.from_service_account_info(
@@ -107,7 +139,8 @@ def read_table(service_account_info, spreadsheet_id, page, required_columns):
     service = build_google_service(service_account_info, ["https://www.googleapis.com/auth/spreadsheets.readonly"], "sheets", "v4")
 
     try:
-        values = service.spreadsheets().values().get(spreadsheetId=spreadsheet_id, range=page).execute(num_retries=GOOGLE_API_RETRIES).get('values', [])
+        values = with_network_retries(f"reading the tab {page}", lambda: service.spreadsheets().values().get(
+            spreadsheetId=spreadsheet_id, range=page).execute(num_retries=GOOGLE_API_RETRIES)).get('values', [])
     except HttpError as err:
         raise RuntimeError(f"An error occurred while reading the tab {page}: {err}")
 
@@ -123,8 +156,8 @@ def read_table_rows(service_account_info, spreadsheet_id, page, first_row, last_
     service = build_google_service(service_account_info, ["https://www.googleapis.com/auth/spreadsheets.readonly"], "sheets", "v4")
 
     try:
-        value_ranges = service.spreadsheets().values().batchGet(
-            spreadsheetId=spreadsheet_id, ranges=[f"{page}!1:1", f"{page}!{first_row}:{last_row}"]).execute(num_retries=GOOGLE_API_RETRIES).get("valueRanges", [])
+        value_ranges = with_network_retries(f"reading the tab {page}", lambda: service.spreadsheets().values().batchGet(
+            spreadsheetId=spreadsheet_id, ranges=[f"{page}!1:1", f"{page}!{first_row}:{last_row}"]).execute(num_retries=GOOGLE_API_RETRIES)).get("valueRanges", [])
     except HttpError as err:
         raise RuntimeError(f"An error occurred while reading the tab {page}: {err}")
 
@@ -212,12 +245,12 @@ def write_cell(service_account_info, spreadsheet_id, page, column, row, value):
         sheet = service.spreadsheets()
         body = {'values': [[value]]}  # Wrap in double list to match Sheets API format
 
-        result = sheet.values().update(
+        result = with_network_retries(f"writing the cell {range_name}", lambda: sheet.values().update(
             spreadsheetId=spreadsheet_id,
             range=range_name,
             valueInputOption="RAW",
             body=body
-        ).execute(num_retries=GOOGLE_API_RETRIES)
+        ).execute(num_retries=GOOGLE_API_RETRIES))
 
         return result
 
@@ -371,6 +404,13 @@ def escape_drive_query(value):
 
 def upload_file_to_drive(service_account_info, file_path, folder_id, file_name=""):
     """Uploads a file to a specified Google Drive folder using a service account."""
+    # Each attempt starts from scratch (new MediaFileUpload, new lookup of an existing file), so an upload that timed
+    # out after Drive stored the file overwrites it instead of creating a duplicate
+    return with_network_retries(f"uploading {file_path} to Drive",
+                                lambda: upload_file_to_drive_once(service_account_info, file_path, folder_id, file_name))
+
+
+def upload_file_to_drive_once(service_account_info, file_path, folder_id, file_name=""):
     service = build_google_service(service_account_info, ["https://www.googleapis.com/auth/drive.file"], "drive", "v3")
 
     # If empty, get file name from path
@@ -408,9 +448,14 @@ def upload_file_to_drive(service_account_info, file_path, folder_id, file_name="
 # Returns the id of the subfolder with the given name inside parent_folder_id, creating it if it does not exist.
 # Results are cached in folder_cache to avoid repeated API calls for certificates of the same course.
 def get_or_create_folder(service_account_info, parent_folder_id, name, folder_cache):
-    if (parent_folder_id, name) in folder_cache:
-        return folder_cache[(parent_folder_id, name)]
+    if (parent_folder_id, name) not in folder_cache:
+        folder_cache[(parent_folder_id, name)] = with_network_retries(
+            f"looking up / creating the Drive folder {name}",
+            lambda: find_or_create_folder(service_account_info, parent_folder_id, name))
+    return folder_cache[(parent_folder_id, name)]
 
+
+def find_or_create_folder(service_account_info, parent_folder_id, name):
     service = build_google_service(service_account_info, ["https://www.googleapis.com/auth/drive.file"], "drive", "v3")
     query = (f"name = '{escape_drive_query(name)}' and '{parent_folder_id}' in parents and "
              f"mimeType = 'application/vnd.google-apps.folder' and trashed = false")
@@ -423,7 +468,6 @@ def get_or_create_folder(service_account_info, parent_folder_id, name, folder_ca
         folder_id = service.files().create(body=folder_metadata, fields="id", supportsAllDrives=True).execute(num_retries=GOOGLE_API_RETRIES).get("id")
         print(f"Created folder {name} with ID: {folder_id}")
 
-    folder_cache[(parent_folder_id, name)] = folder_id
     return folder_id
 
 
@@ -443,6 +487,11 @@ EMPTY_LOGO = "logo_empty.png"
 # errors. The client library waits a random time between 0 and 2^n seconds before retry n (exponential backoff), so 8
 # retries wait up to ~8.5 minutes in total in the worst case.
 GOOGLE_API_RETRIES = 8
+# Retries of a whole Google operation (read, write, folder lookup, upload) on network errors such as timeouts, waiting
+# GOOGLE_NETWORK_RETRY_BASE_SECONDS * 2^n (+ jitter) before retry n, i.e. ~5, 10, 20, 40 and 80 s (see
+# with_network_retries)
+GOOGLE_NETWORK_RETRIES = 5
+GOOGLE_NETWORK_RETRY_BASE_SECONDS = 5
 # Email sending. All emails share one SMTP login (see mailer.py). Pause between emails, and retry temporary failures
 # waiting EMAIL_RETRY_BASE_SECONDS * 2^n (+ jitter) before retry n, i.e. ~30 s, 1, 2, 4 and 8 min (~16 min in total in
 # the worst case).
