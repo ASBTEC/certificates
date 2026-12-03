@@ -107,6 +107,11 @@ async function processFilesSequentially() {
     .filter(name => name !== '.gitignore');
 
 
+    // The output folders are gitignored, so they do not exist in a fresh checkout (e.g. on GitHub Actions)
+    for (const folder of ["pngs", "pngs_cropped", "pdfs"]) {
+        fs.mkdirSync(dirPath + folder, {recursive: true});
+    }
+
     let failed = [];
     for (let i = 0; i < filenames.length; i++) {
         console.log("Processing " + filenames.at(i))
