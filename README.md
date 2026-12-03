@@ -79,6 +79,13 @@ of the course and written just before the course name (e.g. `curs "Biotecnologia
 `for having participated in the contest of "YYY"`, `per haver estat membre del jurat en el concurs de "YYY"`. Other
 values stop the generation with an error.
 
+###### Hours
+The `hours` column of `courses_implemented` holds the number of hours of the course (a positive number, e.g. `10` or
+`1.5`). It is written after the organizers in the language of the course, e.g. `, amb una durada de 10 hores,`,
+`, con una duración de 1 hora,`, `, with a duration of 1.5 hours,`. Other values stop the generation with an error.
+Temporarily, an empty cell (or no `hours` column) counts as 10 hours (`DEFAULT_COURSE_HOURS`), so past courses still
+generate until their hours are filled in.
+
 ###### Additional logo
 The `additional_logo_file` column of `courses_implemented` holds the full file name of the logo shown at the bottom
 right of the certificate: a file name inside `templates/` (e.g. `logo_bac.png`) or a public image URL. It is used as

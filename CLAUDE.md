@@ -63,7 +63,7 @@ from the individual days of the course, in the language of the course.
 Row 1 of every tab is a header row. Columns are looked up **by header name**, so their order does not matter.
 
 - `courses_implemented`: `date_text` is deleted. Columns used: `id`, `university`, `course`, `credits`,
-  `additional_logo_file`, `event_type`, `language`.
+  `additional_logo_file`, `event_type`, `language`, `hours` (optional).
 - `dates_intermediate` (N to N course ↔ date): `course_id` (id of `courses_implemented`), `date_id`.
 - `dates`: `id`.
 - `days_intermediate` (N to N date ↔ day): `date_id`, `day_id`.
@@ -152,6 +152,14 @@ Goal: no code refers to a spreadsheet column by letter or position, so columns c
 - `CONTEST` also replaces the cert_type action text with `event_actions[CONTEST][cert_type]` (verb + "in the"), giving
   `for having participated in the contest of "YYY"`.
 - Any other value, including an empty cell, stops the generation with an error.
+
+## Plan: hours of a course
+
+- `courses_implemented.hours`: positive number (`,` or `.` as decimal separator), found by header name but not a required
+  column. `parse_hours()` reads it; empty cell / missing column → `DEFAULT_COURSE_HOURS` (10), a temporary fallback for
+  past courses. Any other value stops the generation.
+- `format_hours()` (`translations.py`, `duration` texts: `one` / `other` + decimal separator) builds the `hours_text`
+  field, written by the template right after `{{organised_by}}`: `organitzat per ASBTEC, amb una durada de 10 hores, el dia...`.
 
 ## Plan: run modes
 

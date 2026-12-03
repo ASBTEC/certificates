@@ -49,6 +49,8 @@ TRANSLATIONS = {
                 "VOLUNTARI": "per haver fet de voluntari en el",
             },
         },
+        # Duration of the course, written after the organizers, e.g. ", amb una durada de 10 hores,"
+        "duration": {"one": ", amb una durada de {hours} hora,", "other": ", amb una durada de {hours} hores,", "decimal_separator": ","},
         "sign_as": {
             "SECRETARY": "Secretari d'ASBTEC",
             "PRESIDENT": "President d'ASBTEC",
@@ -108,6 +110,7 @@ TRANSLATIONS = {
                 "VOLUNTARI": "por haber hecho de voluntario en el",
             },
         },
+        "duration": {"one": ", con una duración de {hours} hora,", "other": ", con una duración de {hours} horas,", "decimal_separator": ","},
         "sign_as": {
             "SECRETARY": "Secretario de ASBTEC",
             "PRESIDENT": "Presidente de ASBTEC",
@@ -165,6 +168,7 @@ TRANSLATIONS = {
                 "VOLUNTARI": "for having volunteered in the",
             },
         },
+        "duration": {"one": ", with a duration of {hours} hour,", "other": ", with a duration of {hours} hours,", "decimal_separator": "."},
         "sign_as": {
             "SECRETARY": "Secretary of ASBTEC",
             "PRESIDENT": "President of ASBTEC",
@@ -222,6 +226,14 @@ def format_organisers(names, code):
     if "and_before_i" in texts and (last.startswith(("i", "í")) or (last.startswith(("hi", "hí")) and last[2:3] not in ("a", "e", "o", "u"))):
         conjunction = texts["and_before_i"]
     return texts["organised_by"] + " " + join_list(names, conjunction)
+
+
+# Builds the duration text of a certificate from its number of hours (a positive float), e.g.
+# ", amb una durada de 10 hores," or ", with a duration of 1.5 hours,".
+def format_hours(hours, code):
+    texts = get_translation(code)["duration"]
+    number = str(int(hours)) if hours == int(hours) else str(hours).replace(".", texts["decimal_separator"])
+    return texts["one" if hours == 1 else "other"].format(hours=number)
 
 
 # Builds the date phrase of a certificate from its days (datetime.date), e.g.

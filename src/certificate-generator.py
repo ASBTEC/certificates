@@ -17,7 +17,7 @@ from googleapiclient.http import MediaFileUpload
 import httplib2
 
 from mailer import Mailer, build_certificate_email
-from translations import format_days, format_organisers, get_translation, normalize_language
+from translations import format_days, format_hours, format_organisers, get_translation, normalize_language
 
 
 # Read file passed as argument from secrets/ folder and return its content as string.
@@ -286,6 +286,22 @@ def get_logo_file(logo):
     return logo
 
 
+# Number of hours of a course, from the hours column of courses_implemented. An empty cell or a missing column falls back
+# to DEFAULT_COURSE_HOURS, a temporary value so that past courses without hours still generate.
+def parse_hours(course_metadata):
+    value = course_metadata.get("hours", "").replace(",", ".")
+    if value == "":
+        return DEFAULT_COURSE_HOURS
+    try:
+        hours = float(value)
+    except ValueError:
+        hours = 0
+    if hours <= 0:
+        raise ValueError(f"Course {course_metadata['id']} has an invalid number of hours \"{course_metadata['hours']}\". "
+                         f"Use a positive number, e.g. 10 or 1.5")
+    return hours
+
+
 def parse_certificate_data(certificate_row, course_metadata, metadata_university, metadata_courses, course_days,
                            signatures, course_organisers):
     d = {}
@@ -300,7 +316,7 @@ def parse_certificate_data(certificate_row, course_metadata, metadata_university
     d["language"] = normalize_language(course_metadata["language"])
     translation = get_translation(d["language"])
     d["i18n"] = {key: value for key, value in translation.items() if key not in ("cert_types", "student_nota_text", "dates", "sign_as", "event_types",
-                                                             "event_actions",
+                                                             "event_actions", "duration",
                                                              "email_subject", "email_body", "organised_by",
                                                              "and_before_i")}
     d["signature1"] = build_signature(course_metadata["signature1"], signatures, translation)
@@ -322,6 +338,9 @@ def parse_certificate_data(certificate_row, course_metadata, metadata_university
     if course_metadata["id"] not in course_organisers:
         raise ValueError(f"Course {course_metadata['id']} has no organizers in organizers_intermediate")
     d["organised_by"] = format_organisers(course_organisers[course_metadata["id"]], d["language"])
+
+    d["hours"] = parse_hours(course_metadata)
+    d["hours_text"] = format_hours(d["hours"], d["language"])
 
     if d["cert_type"] == "ALUMNE_NOTA":
         d["credits"] = int(course_metadata["credits"])
@@ -483,6 +502,9 @@ SPREADSHEET_ID = read_secret("SPREADSHEET_ID.txt")
 PAGE_NAME = "_certificate_history"
 PAGE_METADATA_NAME = "courses_implemented"
 EMPTY_LOGO = "logo_empty.png"
+# Temporary: hours of a course whose hours cell in courses_implemented is empty (or with no hours column), until the
+# hours of every past course are filled in
+DEFAULT_COURSE_HOURS = 10
 # Retries of Google Drive and spreadsheet requests on rate limit (403 userRateLimitExceeded / rateLimitExceeded, 429) and server (5xx)
 # errors. The client library waits a random time between 0 and 2^n seconds before retry n (exponential backoff), so 8
 # retries wait up to ~8.5 minutes in total in the worst case.
