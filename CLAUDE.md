@@ -171,6 +171,15 @@ Goal: no code refers to a spreadsheet column by letter or position, so columns c
   write `sent`. Asks for a typed `yes` confirmation (showing the certificate count and commit) unless `--force`.
 - `certificats@asbtec.cat` always receives a copy (`mailer.py`).
 
+## GitHub Actions (`.github/workflows/generate-certificates.yml`)
+
+- `workflow_dispatch` with inputs `first_row`, `last_row`, `mode` (`dev`/`test`/`production`; production adds
+  `--force`), meant to be called through the REST API by a Google Apps Script triggered by a form answer.
+- `secrets/` is rebuilt from repository secrets; `SERVICE_REGISTRY_JSON` must be single-line JSON (`jq -c`), otherwise
+  GitHub masks its `{` / `}` lines everywhere in the log.
+- The repository is public: `EmailRedactingStream` hides email addresses in stdout/stderr when `GITHUB_ACTIONS=true`,
+  and no artifacts (PDFs with names and IDs) are uploaded. `build-pdfs.js` creates the gitignored output folders.
+
 ## Email sending (`src/mailer.py`)
 
 - Python `smtplib` over SSL to `smtp.gmail.com:465`, replacing the former `send-emails.sh` + `curl`. One SMTP

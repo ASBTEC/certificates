@@ -161,15 +161,23 @@ App password in you Google account. Here are the steps:
 2. [Create an App password](https://support.google.com/accounts/answer/185833?hl=en) for `Mail`.
 
 ###### Workflow
-All steps are triggered in a GitHub Actions Workflow:
-- Secrets are read and injected as environment variables of the workflow. 
-- Environment variables are used to translate the marks into personal data of files in the `data` folder.
-- Data files are used as input for the template to build the signatures.
-- Signatures are sent to each respective owner.
+`.github/workflows/generate-certificates.yml` runs `src/certificate-generator.py` on GitHub Actions. It is started by
+hand from the Actions tab or with a `workflow_dispatch` request to the GitHub REST API (e.g. from a Google Apps Script):
 
-There is a workflow for each managed signature that is triggered when that signature is modified. 
+```
+POST https://api.github.com/repos/ASBTEC/certificates/actions/workflows/generate-certificates.yml/dispatches
+Authorization: Bearer <token with Actions: write on this repository>
+{"ref": "master", "inputs": {"first_row": "878", "last_row": "880", "mode": "dev"}}
+```
 
-If there is the need to add a new signature you need a workflow that manages that signature.
+- Inputs: `first_row`, `last_row` (rows of `_certificate_history`) and `mode` (`dev`, `test` or `production`).
+  Production runs with `--force`: the request itself is the confirmation.
+- The `secrets/` files are rebuilt from the repository secrets `SERVICE_REGISTRY_JSON` (stored as single-line JSON, so
+  that the log masking does not hide every `{` and `}`), `SPREADSHEET_ID`, `FOLDER_SENT_ID`, `GMAIL_USERNAME`,
+  `GMAIL_PASSWORD`, `GMAIL_FROM`, `DEV_EMAIL` and `TEST_EMAIL`.
+- The repository is public, so its logs are public: the generator hides email addresses in its output on GitHub
+  Actions (`***@domain`) and the PDFs are not uploaded as artifacts.
+- Only one run at a time (`concurrency`); later requests wait for the running one.
 
 ## Usage
 ###### Adding a new signature
