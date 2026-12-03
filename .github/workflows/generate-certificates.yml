@@ -1,0 +1,107 @@
+name: Generate certificates
+
+# Runs src/certificate-generator.py on the rows FIRST_ROW..LAST_ROW of _certificate_history. Started by hand from the
+# Actions tab or through the REST API (POST /repos/ASBTEC/certificates/actions/workflows/generate-certificates.yml/dispatches
+# with {"ref": "master", "inputs": {"first_row": "878", "last_row": "880", "mode": "dev"}}), e.g. from a Google Apps Script.
+on:
+  workflow_dispatch:
+    inputs:
+      first_row:
+        description: First row of _certificate_history
+        required: true
+        type: string
+      last_row:
+        description: Last row of _certificate_history
+        required: true
+        type: string
+      mode:
+        description: "dev: email to DEV_EMAIL, test: email to TEST_EMAIL (nothing written), production: Drive + spreadsheet + real recipients"
+        required: true
+        default: dev
+        type: choice
+        options:
+          - dev
+          - test
+          - production
+
+# One generation at a time: two runs would write the same spreadsheet and share the Gmail login
+concurrency:
+  group: generate-certificates
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      # Inputs are passed through env, never interpolated into the scripts
+      - name: Validate inputs
+        env:
+          FIRST_ROW: ${{ inputs.first_row }}
+          LAST_ROW: ${{ inputs.last_row }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          [[ "$FIRST_ROW" =~ ^[0-9]+$ && "$LAST_ROW" =~ ^[0-9]+$ ]] || { echo "::error::Rows must be positive integers"; exit 1; }
+          (( FIRST_ROW >= 2 && FIRST_ROW <= LAST_ROW )) || { echo "::error::Need 2 <= first_row <= last_row"; exit 1; }
+          [[ "$MODE" =~ ^(dev|test|production)$ ]] || { echo "::error::Unknown mode $MODE"; exit 1; }
+          echo "Rows $FIRST_ROW to $LAST_ROW, mode $MODE" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          npm ci
+
+      # The script reads its configuration from secrets/ (gitignored); rebuild those files from the repository secrets
+      - name: Write secrets
+        env:
+          SERVICE_REGISTRY_JSON: ${{ secrets.SERVICE_REGISTRY_JSON }}
+          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+          FOLDER_SENT_ID: ${{ secrets.FOLDER_SENT_ID }}
+          GMAIL_USERNAME: ${{ secrets.GMAIL_USERNAME }}
+          GMAIL_PASSWORD: ${{ secrets.GMAIL_PASSWORD }}
+          GMAIL_FROM: ${{ secrets.GMAIL_FROM }}
+          DEV_EMAIL: ${{ secrets.DEV_EMAIL }}
+          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
+        run: |
+          umask 077
+          mkdir -p secrets
+          printf '%s' "$SERVICE_REGISTRY_JSON" > secrets/SERVICE_REGISTRY.json
+          printf '%s' "$SPREADSHEET_ID" > secrets/SPREADSHEET_ID.txt
+          printf '%s' "$FOLDER_SENT_ID" > secrets/FOLDER_SENT_ID.txt
+          printf '%s' "$GMAIL_USERNAME" > secrets/GMAIL_USERNAME.txt
+          printf '%s' "$GMAIL_PASSWORD" > secrets/GMAIL_PASSWORD.txt
+          printf '%s' "$GMAIL_FROM" > secrets/GMAIL_FROM.txt
+          printf '%s' "$DEV_EMAIL" > secrets/DEV_EMAIL
+          printf '%s' "$TEST_EMAIL" > secrets/TEST_EMAIL
+
+      # The form that triggers this run is the confirmation, so production runs with --force (no stdin here).
+      # No artifacts are uploaded: the repository is public and the PDFs hold names and ID numbers.
+      - name: Generate certificates
+        env:
+          FIRST_ROW: ${{ inputs.first_row }}
+          LAST_ROW: ${{ inputs.last_row }}
+          MODE: ${{ inputs.mode }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          args=("$FIRST_ROW" "$LAST_ROW" "--$MODE")
+          [[ "$MODE" == "production" ]] && args+=(--force)
+          python src/certificate-generator.py "${args[@]}"
+
+      - name: Remove secrets
+        if: always()
+        run: rm -rf secrets

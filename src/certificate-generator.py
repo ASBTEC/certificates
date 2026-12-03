@@ -8,6 +8,7 @@ import sys
 import errno
 import json
 import random
+import re
 import ssl
 import subprocess
 import time
@@ -18,6 +19,26 @@ import httplib2
 
 from mailer import Mailer, build_certificate_email
 from translations import format_days, format_hours, format_organisers, get_translation, normalize_language
+
+
+# Writes to a stream hiding the local part of every email address, e.g. "***@asbtec.cat".
+class EmailRedactingStream:
+    EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        return self.stream.write(self.EMAIL.sub(lambda match: "***@" + match.group(0).split("@", 1)[1], text))
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+# The logs of GitHub Actions runs are public (public repository): never print the recipients' email addresses there.
+if os.environ.get("GITHUB_ACTIONS") == "true":
+    sys.stdout = EmailRedactingStream(sys.stdout)
+    sys.stderr = EmailRedactingStream(sys.stderr)
 
 
 # Read file passed as argument from secrets/ folder and return its content as string.
