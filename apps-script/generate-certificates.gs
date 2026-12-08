@@ -2,18 +2,22 @@
  * Starts the "Generate certificates" GitHub Actions workflow (ASBTEC/certificates) when the certificate form is
  * answered. The form asks for the first row, the last row (rows of _certificate_history) and the mode.
  *
- * Setup (in the Apps Script project of the form, as automatitzacions@asbtec.cat):
- *   1. Project Settings > Script Properties: add GITHUB_TOKEN = the fine-grained token (only ASBTEC/certificates,
+ * It is a standalone script (in the Automatitzacions shared drive, next to the form) that opens the form by FORM_ID;
+ * it also works bound to the form. Setup, as automatitzacions@asbtec.cat:
+ *   1. Set FORM_ID below (from the form URL .../forms/d/<FORM_ID>/edit).
+ *   2. Project Settings > Script Properties: add GITHUB_TOKEN = the fine-grained token (only ASBTEC/certificates,
  *      permission "Actions: Read and write"). Optionally NOTIFY_EMAIL = who gets the result email (default: the
  *      account that owns the trigger).
- *   2. Adjust QUESTION_TITLES below to the exact titles of the form questions.
- *   3. Run installTrigger() once and accept the permissions.
- *   4. Run testDispatchDev() to check the token and the connection (dev mode, emails only go to DEV_EMAIL).
+ *   3. Run setupForm() once on the empty form to create its questions, and accept the permissions.
+ *   4. Run installTrigger() once.
+ *   5. Run testDispatchDev() to check the token and the connection (dev mode, emails only go to DEV_EMAIL).
  */
 
 const GITHUB_REPOSITORY = 'ASBTEC/certificates';
 const GITHUB_WORKFLOW = 'generate-certificates.yml';
 const GITHUB_REF = 'master';
+// Form "Generació de certificats" in the Automatitzacions shared drive
+const FORM_ID = '1n-6qpCW4UAZAclaJU17I-M_O3snAVvnIe0UgO8BKxAQ';
 
 // Exact titles of the form questions
 const QUESTION_TITLES = {
@@ -29,9 +33,43 @@ const MODES = {
   production: 'production', prod: 'production', 'producció': 'production', produccio: 'production',
 };
 
+/** The form this script belongs to: the container form if bound, otherwise FORM_ID. */
+function getForm() {
+  return FormApp.getActiveForm() || FormApp.openById(FORM_ID);
+}
+
+/**
+ * Builds the questions of the form (title, rows, mode) and its settings: only signed-in asbtec.cat users, email of the
+ * respondent collected. Run it once from the editor on an empty form; it removes any existing question.
+ */
+function setupForm() {
+  const form = getForm();
+  form.getItems().forEach(item => form.deleteItem(item));
+  form.setTitle('Generació de certificats')
+    .setDescription('Genera i envia els certificats de les files indicades de la pestanya _certificate_history. ' +
+                    'dev: els correus van a DEV_EMAIL. test: van a TEST_EMAIL. production: puja a Drive, escriu al ' +
+                    'full de càlcul i envia els certificats als destinataris reals.')
+    .setRequireLogin(true)
+    .setCollectEmail(true)
+    .setAllowResponseEdits(false)
+    .setConfirmationMessage('Petició rebuda. Rebràs un correu quan s\'hagi iniciat la generació.');
+
+  const rowValidation = FormApp.createTextValidation()
+    .setHelpText('Un número de fila (2 o més)')
+    .requireNumberGreaterThanOrEqualTo(2)
+    .build();
+  form.addTextItem().setTitle(QUESTION_TITLES.firstRow).setHelpText('Primera fila de _certificate_history')
+    .setRequired(true).setValidation(rowValidation);
+  form.addTextItem().setTitle(QUESTION_TITLES.lastRow).setHelpText('Última fila de _certificate_history')
+    .setRequired(true).setValidation(rowValidation);
+  const mode = form.addMultipleChoiceItem().setTitle(QUESTION_TITLES.mode).setRequired(true);
+  mode.setChoices(['dev', 'test', 'production'].map(value => mode.createChoice(value)));
+  Logger.log('Form ready: ' + form.getPublishedUrl());
+}
+
 /** Creates the form submit trigger. Run it once from the editor. */
 function installTrigger() {
-  const form = FormApp.getActiveForm();
+  const form = getForm();
   ScriptApp.getProjectTriggers()
     .filter(trigger => trigger.getHandlerFunction() === 'onFormSubmit')
     .forEach(trigger => ScriptApp.deleteTrigger(trigger));
