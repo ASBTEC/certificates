@@ -178,6 +178,10 @@ Authorization: Bearer <token with Actions: write on this repository>
 - The repository is public, so its logs are public: the generator hides email addresses in its output on GitHub
   Actions (`***@domain`) and the PDFs are not uploaded as artifacts.
 - Only one run at a time (`concurrency`); later requests wait for the running one.
+- `apps-script/generate-certificates.gs` is the Google Apps Script of the certificate form (account
+  automatitzacions@asbtec.cat): on each answer it reads the first row, last row and mode, validates them and sends the
+  request above with the token stored in the script property `GITHUB_TOKEN`, then emails the result. Setup steps are
+  at the top of the file.
 
 ## Usage
 ###### Adding a new signature
